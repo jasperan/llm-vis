@@ -1,0 +1,183 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>llm-vis — inside a model, one token at a time</title>
+    <meta
+      name="description"
+      content="An interactive visualizer of what happens inside a language model for every token: the causal attention matrix growing row by row, the KV cache, and a context window filling with system prompt, tools, skills, memory and conversation. Runs a toy transformer in your browser."
+    />
+    <meta name="theme-color" content="#0d1120" />
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230d1120'/%3E%3Cpath d='M6 6h4v4H6zM6 12h8v4H6zM6 18h12v4H6zM6 24h16v2H6z' fill='%23dde2f0'/%3E%3C/svg%3E"
+    />
+  </head>
+  <body>
+    <div class="app">
+      <header class="app-head">
+        <div class="brand">
+          <div class="brand-row">
+            <h1 class="wordmark">llm-vis</h1>
+            <button id="about-open" class="link-btn" type="button" aria-haspopup="dialog">About this model</button>
+          </div>
+          <p class="thesis">Watch a small transformer read and write one token at a time. A toy, not Claude's real internals.</p>
+        </div>
+        <div id="controls" class="controls" role="toolbar" aria-label="Playback and context controls"></div>
+      </header>
+
+      <section class="panel p-context" aria-labelledby="t-context">
+        <div class="panel-head">
+          <h2 id="t-context" class="panel-title">Context window</h2>
+          <span class="panel-sub">everything the model can see right now, colored by what it is</span>
+        </div>
+        <div id="context-bar" class="mount"></div>
+      </section>
+
+      <section class="panel p-stream" aria-labelledby="t-stream">
+        <div class="panel-head">
+          <h2 id="t-stream" class="panel-title">Token stream</h2>
+          <span class="panel-sub">hover a token to see which earlier tokens it attends to</span>
+        </div>
+        <div id="stream" class="mount"></div>
+      </section>
+
+      <section class="panel p-attention" aria-label="Attention">
+        <div id="attention" class="mount"></div>
+      </section>
+
+      <section class="panel p-pipeline" aria-labelledby="t-pipeline">
+        <div class="panel-head">
+          <h2 id="t-pipeline" class="panel-title">Forward pass</h2>
+          <span class="panel-sub">one token through the toy model's layers</span>
+        </div>
+        <div id="pipeline" class="mount"></div>
+      </section>
+
+      <section class="panel p-dist" aria-labelledby="t-dist">
+        <div class="panel-head">
+          <h2 id="t-dist" class="panel-title">Next token</h2>
+          <span class="panel-sub">what the model could say next, and what this step costs</span>
+        </div>
+        <div id="dist" class="mount"></div>
+      </section>
+    </div>
+
+    <dialog id="about" class="about" aria-labelledby="about-title">
+      <div class="about-head">
+        <h2 id="about-title">About this model</h2>
+        <button id="about-close" class="btn" type="button">Close</button>
+      </div>
+      <div class="about-body">
+        <p class="about-lead">
+          llm-vis runs a small transformer in this browser tab and plays a scripted coding-agent session through it,
+          one token at a time. The attention weights, the KV cache and the context contents are computed live. The
+          large-model numbers are labelled as assumed.
+        </p>
+
+        <h3>What you are looking at</h3>
+        <dl class="about-list">
+          <dt>Context window</dt>
+          <dd>
+            Every token currently in the model's context, in order, colored by what it is. It fills as the session
+            runs. When it is nearly full, the older turns are replaced by a short summary (compaction).
+          </dd>
+          <dt>Token stream</dt>
+          <dd>
+            The actual text of the context. Hover a token and arcs reach back to the tokens it attends to most. Arc
+            width and opacity follow the attention weight, and the color is the kind of the token being attended to.
+          </dd>
+          <dt>Attention</dt>
+          <dd>
+            Row <em>i</em> shows how much token <em>i</em> reads each earlier token, for the layer and head you
+            pick. The matrix is a triangle because a token can only look backwards.
+          </dd>
+          <dt>Forward pass</dt>
+          <dd>
+            One token (the one you hover, otherwise the latest) going through the layers. Each cell is one attention
+            head: the bar is how spread out its attention is, the border color is the kind of the token it reads most,
+            and the tooltip names that token. Click a head to show it in the attention panel.
+          </dd>
+          <dt>Next token</dt>
+          <dd>
+            Candidates for the token being generated, with the chosen one highlighted. The distribution is
+            illustrative. Below it are the cost figures for this step.
+          </dd>
+        </dl>
+
+        <h3>Why rows never change</h3>
+        <p>
+          Attention is masked so a token only sees tokens before it. A token's row therefore depends only on earlier
+          tokens, and those never change once written. The model keeps each earlier token's keys and values in a KV
+          cache, so a new token computes one new row and reuses everything else. In <strong>KV cache</strong> mode
+          that is what you see: the matrix grows by one row and one column. In <strong>Full recompute</strong> mode
+          every row is visibly recalculated each step. The values come out identical, which is the point: the extra
+          work is wasted, and it grows with the square of the context length.
+        </p>
+
+        <h3>Prefill and decode</h3>
+        <p>
+          Tokens the model reads (system prompt, tool definitions, your messages, tool results) are
+          <strong>prefill</strong>. Real models process them in parallel, which is why "Fast prefill" speeds them
+          up. Tokens the model writes (thinking, replies, tool calls) are <strong>decode</strong>: each one needs a
+          full pass and a choice from a next-token distribution, so they come out one at a time.
+        </p>
+
+        <h3>Compaction</h3>
+        <p>
+          When the context reaches 92% of the window, the oldest turns are replaced by a summary. Every token's
+          position changes, so all panels redraw from the new context. The attention rows are recomputed for the
+          shorter context.
+        </p>
+
+        <h3>What the context categories mean</h3>
+        <dl class="about-kinds">
+          <dt><span class="swatch" style="--c: var(--k-system)"></span>System prompt</dt>
+          <dd>Standing instructions from the application.</dd>
+          <dt><span class="swatch" style="--c: var(--k-tools)"></span>Tool definitions</dt>
+          <dd>Names, descriptions and JSON schemas of the tools the model may call.</dd>
+          <dt><span class="swatch" style="--c: var(--k-skills)"></span>Skill box</dt>
+          <dd>A list of available skills and when to use each.</dd>
+          <dt><span class="swatch" style="--c: var(--k-memory)"></span>Memory</dt>
+          <dd>Project notes loaded from a file such as CLAUDE.md.</dd>
+          <dt><span class="swatch" style="--c: var(--k-user)"></span>User</dt>
+          <dd>What the person typed.</dd>
+          <dt><span class="swatch" style="--c: var(--k-thinking)"></span>Thinking</dt>
+          <dd>The model's scratch reasoning before it answers.</dd>
+          <dt><span class="swatch" style="--c: var(--k-assistant)"></span>Assistant</dt>
+          <dd>The visible reply.</dd>
+          <dt><span class="swatch" style="--c: var(--k-tool_use)"></span>Tool call</dt>
+          <dd>A request the model emits to run a tool.</dd>
+          <dt><span class="swatch" style="--c: var(--k-tool_result)"></span>Tool result</dt>
+          <dd>The tool's output, fed back into the context.</dd>
+          <dt><span class="swatch" style="--c: var(--k-summary)"></span>Compaction summary</dt>
+          <dd>The short text that replaces older turns after compaction.</dd>
+        </dl>
+
+        <h3>What is real and what is not</h3>
+        <p class="about-note">
+          Claude's weights, tokenizer and architecture are not public, and this page does not show them.
+        </p>
+        <ul>
+          <li>
+            The model is a small transformer with a few layers and hand-wired attention heads (for example "previous
+            token" and "attention sink"). Its attention is real softmax(QK<sup>T</sup>/&radic;d) over a real KV
+            cache, but the weights are designed, not trained.
+          </li>
+          <li>The tokenizer is an approximate BPE-style splitter, so token boundaries differ from any real model.</li>
+          <li>
+            KV cache size and attention FLOPs are computed for an assumed large-model configuration, stated under the
+            Next token panel. They are order-of-magnitude illustrations.
+          </li>
+          <li>The next-token candidates are illustrative, not a real model's probabilities.</li>
+        </ul>
+
+        <h3>Keyboard</h3>
+        <p><kbd>Space</kbd> play or pause, <kbd>&rarr;</kbd> step one token, <kbd>R</kbd> reset.</p>
+      </div>
+    </dialog>
+
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
